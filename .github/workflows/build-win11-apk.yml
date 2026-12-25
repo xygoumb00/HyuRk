@@ -1,0 +1,87 @@
+name: Build Win11 APK
+on: [push, workflow_dispatch]
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.7' }
+      - name: Create project
+        run: |
+          mkdir -p app/src/main/java/my/win11 app/src/main/assets
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+            namespace 'my.win11'
+            compileSdk 34
+            defaultConfig { applicationId 'my.win11'; minSdk 26; targetSdk 34; versionCode 4; versionName '4.0' }
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28"/>
+            <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"/>
+            <application android:label="Windows 11" android:theme="@android:style/Theme.Material.NoActionBar" android:requestLegacyExternalStorage="true">
+              <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="sensorLandscape"
+                android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/java/my/win11/MainActivity.java <<'EOF'
+          package my.win11;
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.view.View;
+          import android.webkit.*;
+          import android.widget.FrameLayout;
+          import org.json.JSONObject;
+
+          public class MainActivity extends Activity {
+            WebView desk, web;
+
+            public void onCreate(Bundle b) {
+              super.onCreate(b);
+              FrameLayout root = new FrameLayout(this);
+              desk = new WebView(this);
+              web = new WebView(this);
+              for (WebView w : new WebView[]{desk, web}) {
+                w.getSettings().setJavaScriptEnabled(true);
+                w.getSettings().setDomStorageEnabled(true);
+                w.getSettings().setAllowFileAccess(true);
+                w.getSettings().setAllowContentAccess(true);
+              }
+              web.setWebViewClient(new WebViewClient() {
+                public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                  return !r.getUrl().toString().startsWith("http");
+                }
+                public void doUpdateVisitedHistory(WebView v, String url, boolean reload) {
+                  desk.evaluateJavascript("setUrl(" + JSONObject.quote(url) + ")", null);
+                }
+              });
+              web.setDownloadListener((u, ua, cd, mime, len) -> {
+                if (!u.startsWith("http")) return;
+                String name = URLUtil.guessFileName(u, cd, mime);
+                android.app.DownloadManager.Request r = new android.app.DownloadManager.Request(android.net.Uri.parse(u));
+                String c = CookieManager.getInstance().getCookie(u);
+                if (c != null) r.addRequestHeader("Cookie", c);
+                r.addRequestHeader("User-Agent", ua);
+                r.setMimeType(mime);
+                r.setNotificationVisibility(android.app.DownloadManager.Request.VISIB
+... 
